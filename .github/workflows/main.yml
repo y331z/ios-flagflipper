@@ -1,47 +1,63 @@
-name: FlagFlipper
-options:
-  bundleIdPrefix: me.romashka
-  deploymentTarget:
-    iOS: '17.0'
-settings:
-  base:
-    ARCHS: arm64e
-    ONLY_ACTIVE_ARCH: YES
-    SWIFT_VERSION: '5.0'
-    TARGETED_DEVICE_FAMILY: '1,2'
-    CODE_SIGN_STYLE: Manual
-    LIBRARY_SEARCH_PATHS: '$(inherited) $(SRCROOT)/Vendor/Lara/lib'
-    LD_RUNPATH_SEARCH_PATHS: '$(inherited) @executable_path/Frameworks'
-    OTHER_LDFLAGS: '$(inherited) -lcompression -lz'
-    HEADER_SEARCH_PATHS: '$(inherited) $(SRCROOT)/App $(SRCROOT)/Vendor/Lara/headers $(SRCROOT)/Vendor/Lara/choma $(SRCROOT)/Vendor/Lara/kexploit $(SRCROOT)/Vendor/Lara/kexploit/pe $(SRCROOT)/Vendor/Terminus/krw $(SRCROOT)/Vendor/Terminus/kaslr $(SRCROOT)/Vendor/Terminus/kpf $(SRCROOT)/Vendor/Terminus/libgrabkernel2/include $(SRCROOT)/Vendor/Terminus/partial/include'
-targets:
-  FlagFlipper:
-    type: application
-    platform: iOS
-    sources:
-      - path: App
-        excludes:
-          - Info.plist
-      - path: Vendor/Lara/kexploit/darksword.m
-      - path: Vendor/Lara/kexploit/offsets.m
-      - path: Vendor/Lara/kexploit/utils.m
-      - path: Vendor/Lara/kexploit/pe/sbx.m
-      - path: Vendor/Lara/kexploit/pe/apfs.m
-      - path: Vendor/Lara/kexploit/pe/vnode.m
-      - path: Vendor/Lara/kexploit/pe/vfs.m
-      - path: Vendor/Terminus/krw
-      - path: Vendor/Terminus/kaslr
-      - path: Vendor/Terminus/libgrabkernel2/src
-      - path: Vendor/Terminus/partial/src
-      - path: Vendor/Terminus/resources
-    dependencies:
-      - framework: Vendor/Lara/lib/libxpf.dylib
-        embed: true
-    settings:
-      base:
-        PRODUCT_BUNDLE_IDENTIFIER: me.romashka.FlagFlipper
-        PRODUCT_NAME: FlagFlipper
-        INFOPLIST_FILE: App/Info.plist
-        SWIFT_OBJC_BRIDGING_HEADER: App/BridgingHeader.h
-        CODE_SIGNING_ALLOWED: NO
-        CODE_SIGNING_REQUIRED: NO
+name: Build IPA
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    name: Build unsigned IPA
+    runs-on: macos-15
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Show toolchain
+        run: |
+          sudo xcode-select -s /Applications/Xcode.app/Contents/Developer
+          xcodebuild -version
+          swift --version
+
+      - name: Install XcodeGen
+        run: brew install xcodegen
+
+      - name: Generate Xcode project
+        run: xcodegen generate --spec project.yml
+
+      - name: Build (unsigned)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project FlagFlipper.xcodeproj \
+            -target FlagFlipper \
+            -configuration Release \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY="" \
+            clean build 2>&1
+
+      - name: Package IPA
+        run: |
+          set -euo pipefail
+          APP_PATH="$(find build/Build/Products/Release-iphoneos -maxdepth 1 -name '*.app' | head -n 1)"
+          if [ -z "$APP_PATH" ]; then
+            echo "No .app found"; exit 1
+          fi
+          echo "Packaging: $APP_PATH"
+          rm -rf Payload FlagFlipper.ipa
+          mkdir -p Payload
+          cp -R "$APP_PATH" Payload/
+          zip -qr FlagFlipper.ipa Payload
+          ls -lh FlagFlipper.ipa
+
+      - name: Upload IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: FlagFlipper-IPA
+          path: FlagFlipper.ipa
+          if-no-files-found: error
